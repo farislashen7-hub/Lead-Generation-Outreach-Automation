@@ -1,0 +1,1445 @@
+{
+  "name": "WhatsApp -> Apify Google Maps",
+  "nodes": [
+    {
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "{\n  \"search_strings\": [\n    \"Clinics\"\n  ],\n  \"city\": \"London\",\n  \"country_code\": \"gb\",\n  \"max_per_search\": 100,\n  \"notify_number\": \"201551319329\"\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        208,
+        2064
+      ],
+      "id": "b3a52f25-bafb-4b08-9d5e-b38c8487e883",
+      "name": "02 Set Search Config"
+    },
+    {
+      "parameters": {
+        "jsCode": "const results = [];\nconst DEFAULT_LANG = 'en';\nconst DEFAULT_COUNTRY_CODE = '20'; // مصر\nconst supportedLanguages = ['ar', 'en', 'es', 'fr', 'de', 'pt', 'it'];\n\nconst aliases = {\n  arabic: 'ar', 'العربية': 'ar', 'عربي': 'ar',\n  english: 'en',\n  spanish: 'es', 'español': 'es',\n  french: 'fr', 'français': 'fr',\n  german: 'de', deutsch: 'de',\n  portuguese: 'pt', 'português': 'pt',\n  italian: 'it', italiano: 'it'\n};\n\nfunction normalizeLanguage(value) {\n  if (!value) return null;\n  const v = String(value).trim().toLowerCase().replace(/_/g, '-');\n  if (aliases[v]) return aliases[v];\n  const base = v.split('-')[0];\n  if (supportedLanguages.includes(base)) return base;\n  return aliases[base] || null;\n}\n\nfunction getDomainLanguage(website) {\n  if (!website) return null;\n  try {\n    const url = new URL(website.startsWith('http') ? website : `https://${website}`);\n    const pathMatch = url.pathname.match(/^\\/(ar|en|es|fr|de|pt|it)(?:\\/|$)/i);\n    if (pathMatch) return pathMatch[1].toLowerCase();\n\n    const host = url.hostname.toLowerCase();\n    const domains = [\n      ['.eg', 'ar'], ['.sa', 'ar'], ['.ae', 'ar'], ['.qa', 'ar'],\n      ['.kw', 'ar'], ['.bh', 'ar'], ['.om', 'ar'],\n      ['.fr', 'fr'], ['.de', 'de'], ['.es', 'es'], ['.it', 'it'],\n      ['.pt', 'pt'], ['.br', 'pt'], ['.mx', 'es'],\n      ['.uk', 'en'], ['.au', 'en'], ['.us', 'en']\n    ];\n    for (const [suffix, lang] of domains) {\n      if (host.endsWith(suffix)) return lang;\n    }\n  } catch (e) {\n    return null;\n  }\n  return null;\n}\n\nfunction detectWebsiteLanguage(d) {\n  const html = [d.websiteHtml, d.website_html, d.html, d.body, d.data]\n    .find(v => typeof v === 'string' && v.length > 0) || '';\n\n  const htmlLangMatch = html.match(/<html\\b[^>]*\\blang\\s*=\\s*[\"']([^\"']+)[\"']/i);\n  const metaLangMatch =\n    html.match(/<meta\\b[^>]*http-equiv=[\"']content-language[\"'][^>]*content=[\"']([^\"']+)[\"']/i) ||\n    html.match(/<meta\\b[^>]*content=[\"']([^\"']+)[\"'][^>]*http-equiv=[\"']content-language[\"']/i);\n\n  const candidates = [\n    [d.websiteLanguage, 'websiteLanguage'],\n    [d.website_language, 'website_language'],\n    [d.htmlLang, 'htmlLang'],\n    [htmlLangMatch?.[1], 'website HTML lang'],\n    [metaLangMatch?.[1], 'website meta language'],\n    [d.language, 'language field']\n  ];\n\n  for (const [value, source] of candidates) {\n    const lang = normalizeLanguage(value);\n    if (lang) return { lang, source };\n  }\n\n  const domainLang = getDomainLanguage(d.website);\n  if (domainLang) return { lang: domainLang, source: 'website URL' };\n\n  return { lang: DEFAULT_LANG, source: 'default fallback' };\n}\n\nfunction normalizePhone(raw) {\n  let p = String(raw || '').trim().replace(/[^\\d+]/g, '').replace(/(?!^)\\+/g, '');\n  if (!p) return { cleanPhone: '', whatsappNumber: '' };\n\n  if (p.startsWith('00')) p = '+' + p.slice(2);\n\n  let digits = p.replace(/^\\+/, '');\n\n  if (!p.startsWith('+')) {\n    if (digits.startsWith('0')) digits = DEFAULT_COUNTRY_CODE + digits.slice(1);\n    else if (digits.length <= 10) digits = DEFAULT_COUNTRY_CODE + digits;\n  }\n\n  return { cleanPhone: '+' + digits, whatsappNumber: digits };\n}\n\nfunction generateMessage(lang, data) {\n  const { clinicName, city, rating, reviews, hasWebsite } = data;\n  const location = city ? ` in ${city}` : '';\n  const hasStats = rating && reviews;\n\n  const messages = {\n    ar: () => {\n      const intro = hasStats\n        ? `لاحظت أن ${clinicName} حاصل على تقييم ${rating}/5 بناءً على ${reviews} مراجعة${city ? ` في ${city}` : ''}.`\n        : `تعرفت على ${clinicName}${city ? ` في ${city}` : ''} عبر الإنترنت وحبيت أتواصل معاكم.`;\n      const websiteOffer = hasWebsite\n        ? 'ربط موقعكم الحالي بنظام حجز وإدارة متكامل.'\n        : 'إنشاء موقع إلكتروني احترافي مرتبط بنظام حجز وإدارة المواعيد.';\n\n      return `أهلاً بفريق عمل ${clinicName} 👋\n\nأنا فارس، بشتغل على تطوير حلول الأتمتة والذكاء الاصطناعي للعيادات والمراكز الطبية.\n\n${intro}\n\nبنساعد العيادات على تنظيم شغل الاستقبال وتحسين تجربة المرضى من خلال:\n\n- الرد التلقائي على استفسارات المرضى عبر واتساب.\n- حجز المواعيد وتأكيدها وإرسال التذكيرات تلقائياً.\n- متابعة المرضى وتقليل المواعيد الفائتة.\n- ${websiteOffer}\n\nالهدف إن فريق الاستقبال يوفر وقته، والمرضى يحصلوا على تجربة أسهل وأسرع.\n\nهل تحبوا أشارككم Demo بسيط يوضح إزاي الحل ده ممكن يشتغل عندكم؟\n\nتحياتي،\nفارس`;\n    },\n\n    en: () => {\n      const intro = hasStats\n        ? `I noticed ${clinicName} has a ${rating}/5 rating across ${reviews} reviews${location}.`\n        : `I came across ${clinicName}${location} and wanted to introduce myself.`;\n      const websiteOffer = hasWebsite\n        ? 'Connecting your existing website to an integrated booking and clinic management system.'\n        : 'Building a professional website integrated with an appointment booking system.';\n\n      return `Hi ${clinicName} team 👋\n\nI'm Faris, and I build AI-powered automation solutions for clinics and healthcare practices.\n\n${intro}\n\nI help clinics streamline their daily operations through:\n\n- Automated WhatsApp replies to patient inquiries.\n- Appointment booking, confirmations, and reminders.\n- Patient follow-ups to help reduce missed appointments.\n- ${websiteOffer}\n\nThe goal is to reduce repetitive front-desk work and create a smoother patient experience.\n\nWould you be interested in seeing a short demo of how this could work for your clinic?\n\nBest regards,\nFaris`;\n    },\n\n    es: () => {\n      const intro = hasStats\n        ? `He visto que ${clinicName} tiene una valoración de ${rating}/5 basada en ${reviews} reseñas${city ? ` en ${city}` : ''}.`\n        : `He conocido ${clinicName}${city ? ` en ${city}` : ''} y quería presentarles mis servicios.`;\n      const websiteOffer = hasWebsite\n        ? 'Integrar su sitio web actual con un sistema de reservas y gestión de citas.'\n        : 'Crear un sitio web profesional integrado con un sistema de reservas.';\n\n      return `Hola, equipo de ${clinicName} 👋\n\nSoy Faris y desarrollo soluciones de automatización e inteligencia artificial para clínicas y centros médicos.\n\n${intro}\n\nAyudo a las clínicas a simplificar sus operaciones diarias mediante:\n\n- Respuestas automáticas a consultas de pacientes por WhatsApp.\n- Reservas, confirmaciones y recordatorios de citas.\n- Seguimiento automático de pacientes.\n- ${websiteOffer}\n\nEl objetivo es reducir el trabajo repetitivo del personal de recepción y mejorar la experiencia de los pacientes.\n\n¿Les interesaría ver una breve demostración de cómo podría funcionar para su clínica?\n\nSaludos,\nFaris`;\n    },\n\n    fr: () => {\n      const intro = hasStats\n        ? `J'ai remarqué que ${clinicName} possède une note de ${rating}/5 basée sur ${reviews} avis${city ? ` à ${city}` : ''}.`\n        : `J'ai découvert ${clinicName}${city ? ` à ${city}` : ''} et je souhaitais vous présenter mes services.`;\n      const websiteOffer = hasWebsite\n        ? 'Connecter votre site web actuel à un système intégré de réservation et de gestion des rendez-vous.'\n        : 'Créer un site web professionnel intégré à un système de réservation.';\n\n      return `Bonjour à l'équipe de ${clinicName} 👋\n\nJe m'appelle Faris et je développe des solutions d'automatisation et d'intelligence artificielle pour les cliniques et centres médicaux.\n\n${intro}\n\nJ'aide les cliniques à simplifier leur gestion quotidienne grâce à :\n\n- Des réponses automatiques aux demandes des patients sur WhatsApp.\n- La réservation, la confirmation et les rappels de rendez-vous.\n- Le suivi automatisé des patients.\n- ${websiteOffer}\n\nL'objectif est de réduire les tâches répétitives à l'accueil et d'améliorer l'expérience des patients.\n\nSeriez-vous intéressés par une courte démonstration adaptée à votre clinique ?\n\nCordialement,\nFaris`;\n    },\n\n    de: () => {\n      const intro = hasStats\n        ? `Mir ist aufgefallen, dass ${clinicName} eine Bewertung von ${rating}/5 bei ${reviews} Rezensionen${city ? ` in ${city}` : ''} hat.`\n        : `Ich bin auf ${clinicName}${city ? ` in ${city}` : ''} aufmerksam geworden und wollte mich kurz vorstellen.`;\n      const websiteOffer = hasWebsite\n        ? 'Ihre bestehende Website mit einem integrierten Buchungs- und Praxisverwaltungssystem verbinden.'\n        : 'Eine professionelle Website mit integriertem Terminbuchungssystem erstellen.';\n\n      return `Hallo ${clinicName} Team 👋\n\nIch bin Faris und entwickle KI-gestützte Automatisierungslösungen für Kliniken und Arztpraxen.\n\n${intro}\n\nIch unterstütze Praxen dabei, ihre täglichen Abläufe zu vereinfachen:\n\n- Automatische WhatsApp-Antworten auf Patientenanfragen.\n- Terminbuchungen, Bestätigungen und Erinnerungen.\n- Automatisierte Patientenbetreuung und Nachverfolgung.\n- ${websiteOffer}\n\nZiel ist es, den Verwaltungsaufwand zu reduzieren und das Patientenerlebnis zu verbessern.\n\nHätten Sie Interesse an einer kurzen Demo für Ihre Praxis?\n\nViele Grüße,\nFaris`;\n    },\n\n    pt: () => {\n      const intro = hasStats\n        ? `Notei que ${clinicName} tem uma avaliação de ${rating}/5 com base em ${reviews} avaliações${city ? ` em ${city}` : ''}.`\n        : `Conheci ${clinicName}${city ? ` em ${city}` : ''} e gostaria de apresentar meus serviços.`;\n      const websiteOffer = hasWebsite\n        ? 'Integrar seu site atual a um sistema de agendamento e gestão de consultas.'\n        : 'Criar um site profissional integrado a um sistema de agendamento.';\n\n      return `Olá, equipe da ${clinicName} 👋\n\nMeu nome é Faris e desenvolvo soluções de automação e inteligência artificial para clínicas e centros médicos.\n\n${intro}\n\nAjudo clínicas a simplificar suas operações diárias com:\n\n- Respostas automáticas às dúvidas dos pacientes pelo WhatsApp.\n- Agendamento, confirmação e lembretes de consultas.\n- Acompanhamento automático dos pacientes.\n- ${websiteOffer}\n\nO objetivo é reduzir tarefas repetitivas da recepção e melhorar a experiência dos pacientes.\n\nGostariam de conhecer uma demonstração rápida de como isso poderia funcionar na sua clínica?\n\nAtenciosamente,\nFaris`;\n    },\n\n    it: () => {\n      const intro = hasStats\n        ? `Ho notato che ${clinicName} ha una valutazione di ${rating}/5 basata su ${reviews} recensioni${city ? ` a ${city}` : ''}.`\n        : `Ho scoperto ${clinicName}${city ? ` a ${city}` : ''} e vorrei presentarvi i miei servizi.`;\n      const websiteOffer = hasWebsite\n        ? 'Integrare il vostro sito web attuale con un sistema di prenotazione e gestione degli appuntamenti.'\n        : 'Creare un sito web professionale integrato con un sistema di prenotazione.';\n\n      return `Buongiorno, team di ${clinicName} 👋\n\nSono Faris e sviluppo soluzioni di automazione e intelligenza artificiale per cliniche e centri medici.\n\n${intro}\n\nAiuto le cliniche a semplificare le attività quotidiane attraverso:\n\n- Risposte automatiche alle richieste dei pazienti su WhatsApp.\n- Prenotazione, conferma e promemoria degli appuntamenti.\n- Follow-up automatici dei pazienti.\n- ${websiteOffer}\n\nL'obiettivo è ridurre il lavoro ripetitivo alla reception e migliorare l'esperienza dei pazienti.\n\nVi interesserebbe una breve dimostrazione personalizzata per la vostra clinica?\n\nCordiali saluti,\nFaris`;\n    }\n  };\n\n  return (messages[lang] || messages[DEFAULT_LANG])();\n}\n\nconst isEmpty = v => v === undefined || v === null || v === '';\n\nfor (const item of $input.all()) {\n  const raw = item.json;\n\n  // دعم أسماء أعمدة الشيت (Title, City...) وأسماء Apify (title, city...)\n  const d = {\n    ...raw,\n    title: raw.title ?? raw.Title,\n    city: raw.city ?? raw.City,\n    totalScore: raw.totalScore ?? raw.Rating,\n    reviewsCount: raw.reviewsCount ?? raw['Reviews Count'],\n    website: raw.website ?? raw.Website,\n    phone: raw.phone ?? raw.Phone,\n    phoneUnformatted: raw.phoneUnformatted ?? raw.Phone\n  };\n\n  if (!d.title) continue;\n\n  const clinicName = String(d.title).trim();\n  const city = String(d.city || '').trim();\n\n  const { lang, source } = detectWebsiteLanguage(d);\n\n  const rating = isEmpty(d.totalScore) ? null : String(d.totalScore);\n  const reviews = isEmpty(d.reviewsCount) ? null : String(d.reviewsCount);\n\n  const hasWebsite = Boolean(String(d.website || '').trim());\n\n  const { cleanPhone, whatsappNumber } = normalizePhone(d.phoneUnformatted || d.phone);\n  const whatsappLink = whatsappNumber ? `https://wa.me/${whatsappNumber}` : '';\n\n  const outreachMessage = generateMessage(lang, {\n    clinicName, city, rating, reviews, hasWebsite\n  });\n\n  results.push({\n    json: {\n      ...raw, // يحافظ على 'Place ID' و 'Status' للنود اللي بعده\n      cleanPhone,\n      whatsappLink,\n      detected_language: lang,\n      language_source: source,\n      outreach_message: outreachMessage,\n      outreach_status: 'pending_review'\n    }\n  });\n}\n\nreturn results;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1664,
+        2480
+      ],
+      "id": "c2c0946c-5357-476a-9f6e-97a14bfc658b",
+      "name": "15 Build WhatsApp Message",
+      "alwaysOutputData": true,
+      "executeOnce": false
+    },
+    {
+      "parameters": {
+        "amount": "={{ Math.floor(Math.random() * 15) + 1 }}"
+      },
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        3008,
+        2272
+      ],
+      "id": "800411be-7f5a-4a7f-a3d6-24e78b3d337a",
+      "name": "WA4 Wait 1-15s",
+      "webhookId": "5c5e797d-e931-4bee-bde2-7e52ff389a3c"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Evolution API: edit HOST / INSTANCE here only.\nconst HOST = 'http://host.docker.internal:8080';\nconst INSTANCE = 'whatsapp_agent';\nconst url = `${HOST.replace(/\\/+$/, '')}/message/sendText/${encodeURIComponent(INSTANCE)}`;\n\n// لو عايز الرقم جوه body.number يكون \"+61294774400\" خليها true، ولو \"61294774400\" خليها false\nconst INCLUDE_PLUS = false;\nconst DEFAULT_COUNTRY_CODE = '61';\n\nfunction toInternationalNumber(raw, countryCode = DEFAULT_COUNTRY_CODE) {\n  let str = String(raw ?? '').trim();\n  if (!str) return '';\n\n  str = str.replace(/\\(0\\)/g, '');\n  const hasIntlPrefix = str.startsWith('+') || str.startsWith('00');\n  let digits = str.replace(/\\D/g, '');\n\n  if (str.startsWith('00')) {\n    digits = digits.slice(2);\n  }\n\n  if (!hasIntlPrefix && countryCode) {\n    if (digits.startsWith('0')) {\n      digits = countryCode + digits.slice(1);\n    } else if (!digits.startsWith(countryCode)) {\n      digits = countryCode + digits;\n    }\n  }\n\n  if (digits.length < 8 || digits.length > 15) return '';\n  return INCLUDE_PLUS ? `+${digits}` : digits;\n}\n\nconst out = [];\n\nfor (const i of $input.all()) {\n  const d = i.json || {};\n\n  if (d.exists === false || d.isWhatsApp === false) continue;\n\n  const sheetPhone = String(d.PHONE ?? d.Phone ?? d.phone ?? d.cleanPhone ?? '').trim();\n  const number = toInternationalNumber(d.digits || sheetPhone, DEFAULT_COUNTRY_CODE);\n  const text = String(d.outreach_message || d.message || d.text || '').trim();\n\n  if (!number || !text) continue;\n\n  out.push({\n    json: {\n      url,\n      body: {\n        number,\n        text\n      },\n      'Place ID': d['Place ID'] || d.placeId || '',\n      clinic: d.clinic || d.Title || d.title || null,\n      PHONE: sheetPhone || number\n    },\n    pairedItem: i.pairedItem\n  });\n}\n\nreturn out;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3232,
+        2272
+      ],
+      "id": "890543c5-fe52-4b8a-ae4b-00a81ae996f8",
+      "name": "WA5 Prepare Payload"
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        2560,
+        2272
+      ],
+      "id": "f1850eca-d722-4a05-b95b-e62d0f344713",
+      "name": "WA2 Loop Leads"
+    },
+    {
+      "parameters": {
+        "jsCode": "function safeNodeItems(nodeName) {\n  try {\n    return $(nodeName).all() || [];\n  } catch (e) {\n    return [];\n  }\n}\n\n// 1. Existing leads from Google Sheets (\"Get leads\")\nconst savedItems = safeNodeItems('07 Read Existing Leads');\n\n// 2. Incoming leads directly from Apify\nconst incomingItems = safeNodeItems('03 Scrape Google Maps (Apify)');\n\nconst seenIds = new Set();\nconst seenPhones = new Set();\nconst uniqueItems = [];\n\nfunction getPlaceId(data) {\n  return String(\n    data.placeId ||\n    data['Place ID'] ||\n    data.place_id ||\n    data.googlePlaceId ||\n    data.google_place_id ||\n    ''\n  ).trim();\n}\n\nfunction normalizePhone(data) {\n  const rawPhone =\n    data.phoneUnformatted ||\n    data.phone ||\n    data['Phone'] ||\n    data.cleanPhone ||\n    data.phone_number ||\n    '';\n\n  let phone = String(rawPhone).replace(/\\D/g, '');\n\n  if (phone.startsWith('00')) {\n    phone = phone.slice(2);\n  }\n\n  return phone;\n}\n\n// Load existing IDs and phones from Get leads\nfor (const item of savedItems) {\n  const data = item.json || {};\n  if (!Object.keys(data).length) continue;\n\n  const placeId = getPlaceId(data);\n  const phone = normalizePhone(data);\n\n  if (placeId) seenIds.add(placeId);\n  if (phone.length >= 7) seenPhones.add(phone);\n}\n\n// Pass only new (non-duplicate) leads\nfor (const item of incomingItems) {\n  const data = item.json || {};\n  if (!Object.keys(data).length) continue;\n\n  const placeId = getPlaceId(data);\n  const phone = normalizePhone(data);\n\n  const isDuplicateId = placeId !== '' && seenIds.has(placeId);\n  const isDuplicatePhone = phone.length >= 7 && seenPhones.has(phone);\n\n  if (isDuplicateId || isDuplicatePhone) {\n    continue;\n  }\n\n  if (placeId) seenIds.add(placeId);\n  if (phone.length >= 7) seenPhones.add(phone);\n\n  const apifyEmails = Array.isArray(data.emails) ? data.emails : [];\n  const gmail = apifyEmails.find((e) => String(e).toLowerCase().endsWith('@gmail.com')) || '';\n  const email = apifyEmails[0] || '';\n\n  uniqueItems.push({\n    json: {\n      ...data,\n      cleanPhone: phone,\n      apifyEmails,\n      email,\n      gmail,\n    },\n  });\n}\n\nreturn uniqueItems;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        96,
+        2480
+      ],
+      "id": "68c29b75-072d-4cf7-8d37-68110127a009",
+      "name": "08 Remove Duplicates",
+      "alwaysOutputData": false
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "1-3bFU8C0HQnCOWGj0MrdScJ1OEl4Dj-oAUKclP-iRl8",
+          "mode": "list",
+          "cachedResultName": "setupLeadsSheet",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1-3bFU8C0HQnCOWGj0MrdScJ1OEl4Dj-oAUKclP-iRl8/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Sheet1",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1-3bFU8C0HQnCOWGj0MrdScJ1OEl4Dj-oAUKclP-iRl8/edit#gid=0"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        -128,
+        2480
+      ],
+      "id": "36f8f206-b6f5-4064-954f-59f78542b13b",
+      "name": "07 Read Existing Leads",
+      "alwaysOutputData": true,
+      "executeOnce": false,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "7s6zyWsVYAQQKqx3",
+          "name": "Google Sheets account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const inputItems = $input.all() || [];\n\nconst DEFAULT_COUNTRY_CODE = '44';\n\nconst junkEmailDomains = [\n  'mhtml.blink',\n  'example.com',\n  'sentry.io',\n  'wixpress.com',\n  'domain.com',\n];\n\nconst ignoredCategories = [\n  'bus stop',\n  'transport hub',\n  'train station',\n  'subway station',\n];\n\nfunction cleanEmailAddress(val) {\n  const cleaned = String(val || '')\n    .trim()\n    .toLowerCase()\n    .replace(/^[(\"'<\\[]+|[)\"'\\].,;!?]+$/g, '');\n\n  if (!cleaned || !cleaned.includes('@')) return '';\n\n  const parts = cleaned.split('@');\n  if (parts.length !== 2 || !parts[0] || !parts[1] || !parts[1].includes('.')) {\n    return '';\n  }\n\n  const domain = parts[1];\n  if (\n    junkEmailDomains.some((bad) => domain === bad || domain.endsWith(`.${bad}`)) ||\n    cleaned.includes('sentry') ||\n    cleaned.includes('noreply') ||\n    cleaned.includes('no-reply')\n  ) {\n    return '';\n  }\n\n  return cleaned;\n}\n\nfunction formatWhatsAppPhone(val, countryCode = DEFAULT_COUNTRY_CODE) {\n  let digits = String(val || '').replace(/\\D/g, '');\n  if (!digits) return '';\n\n  if (digits.startsWith('00')) {\n    digits = digits.slice(2);\n  }\n\n  if (digits.startsWith(countryCode) && digits.length >= 10 && digits.length <= 15) {\n    return digits;\n  }\n\n  if (digits.startsWith('0') && !digits.startsWith('00')) {\n    const withoutZero = digits.slice(1);\n    const withCode = `${countryCode}${withoutZero}`;\n    return withCode.length >= 10 && withCode.length <= 15 ? withCode : '';\n  }\n\n  if (digits.length >= 10 && digits.length <= 15) {\n    return digits;\n  }\n\n  return '';\n}\n\nconst seenPlaceIds = new Set();\nconst seenPhones = new Set();\nconst output = [];\n\nfor (let index = 0; index < inputItems.length; index++) {\n  const d = inputItems[index]?.json || {};\n  if (!Object.keys(d).length) continue;\n\n  const mainCategory = String(d.mainCategory || d.categoryName || d.category || '').trim();\n  const categoryLower = mainCategory.toLowerCase();\n  if (ignoredCategories.includes(categoryLower)) continue;\n\n  const realPlaceId = String(\n    d.placeId || d.place_id || d['Place ID'] || d.googlePlaceId || ''\n  ).trim();\n  const placeId = realPlaceId || `missing_place_${index + 1}`;\n\n  // استخراج وتنسيق رقم الواتساب بكود الدولة\n  const phoneCandidates = [\n    d.whatsappNumber,\n    d.cleanPhone,\n    d.phoneUnformatted,\n    d.phone,\n    ...(Array.isArray(d.phones) ? d.phones : []),\n    ...(Array.isArray(d.phonesUncertain) ? d.phonesUncertain : []),\n  ];\n\n  let whatsappNumber = '';\n  for (const candidate of phoneCandidates) {\n    const formatted = formatWhatsAppPhone(candidate);\n    if (formatted) {\n      whatsappNumber = formatted;\n      break;\n    }\n  }\n\n  // منع التكرار داخل نفس الدفعة\n  if (\n    (realPlaceId && seenPlaceIds.has(realPlaceId)) ||\n    (whatsappNumber && seenPhones.has(whatsappNumber))\n  ) {\n    continue;\n  }\n\n  if (realPlaceId) seenPlaceIds.add(realPlaceId);\n  if (whatsappNumber) seenPhones.add(whatsappNumber);\n\n  // تجميع وتنظيف الإيميلات واستخراج الجيميل\n  const emailCandidates = [\n    ...(Array.isArray(d.emails) ? d.emails : []),\n    ...(Array.isArray(d.apifyEmails) ? d.apifyEmails : []),\n    d.email,\n    d.gmail,\n  ];\n\n  const validEmails = [];\n  for (const e of emailCandidates) {\n    const clean = cleanEmailAddress(e);\n    if (clean && !validEmails.includes(clean)) {\n      validEmails.push(clean);\n    }\n  }\n\n  const finalEmail = validEmails[0] || '';\n  const finalGmail =\n    validEmails.find((e) => e.endsWith('@gmail.com') || e.endsWith('@googlemail.com')) || '';\n\n  const categoriesArr = Array.isArray(d.categories) ? d.categories.filter(Boolean) : [];\n  const allCategories = categoriesArr.length ? categoriesArr.join(', ') : mainCategory;\n\n  const hoursText = Array.isArray(d.openingHours) && d.openingHours.length\n    ? d.openingHours\n        .filter(Boolean)\n        .map((h) => `${h.day || ''}: ${h.hours || ''}`.trim())\n        .join(' | ')\n    : (typeof d.openingHours === 'string' ? d.openingHours : '');\n\n  const instagram = Array.isArray(d.instagrams) && d.instagrams.length ? d.instagrams[0] : '';\n  const facebook = Array.isArray(d.facebooks) && d.facebooks.length ? d.facebooks[0] : '';\n  const safePhone = whatsappNumber ? `'${whatsappNumber}` : '';\n\n  output.push({\n    json: {\n      placeId,\n      title: String(d.title || d.name || '').trim(),\n      mainCategory,\n      allCategories,\n      city: d.city || '',\n      postalCode: d.postalCode || '',\n      address: d.address || '',\n      phone: safePhone,\n      whatsappNumber,\n      hasWhatsAppNumber: Boolean(whatsappNumber),\n      email: finalEmail,\n      gmail: finalGmail,\n      allEmails: validEmails.join(', '),\n      hasEmail: Boolean(finalEmail),\n      hasGmail: Boolean(finalGmail),\n      website: d.website || d.domain || '',\n      instagram,\n      facebook,\n      rating: d.totalScore ?? d.rating ?? '',\n      reviewsCount: d.reviewsCount ?? 0,\n      openingHours: hoursText,\n      googleMapsUrl: d.url || d.googleMapsUrl || '',\n      scrapedAt: d.scrapedAt || '',\n      status: d.status || 'New',\n    },\n  });\n}\n\nreturn output;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        768,
+        2480
+      ],
+      "id": "c51b6a3e-682a-45a1-9c0f-2a4179f51c69",
+      "name": "11 Clean Lead Data",
+      "alwaysOutputData": true,
+      "executeOnce": false
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "1-3bFU8C0HQnCOWGj0MrdScJ1OEl4Dj-oAUKclP-iRl8",
+          "mode": "list",
+          "cachedResultName": "setupLeadsSheet",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1-3bFU8C0HQnCOWGj0MrdScJ1OEl4Dj-oAUKclP-iRl8/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Sheet1",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1-3bFU8C0HQnCOWGj0MrdScJ1OEl4Dj-oAUKclP-iRl8/edit#gid=0"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Category": "={{ $json.mainCategory }}",
+            "City": "={{ $json.city }}",
+            "Place ID": "={{ $json.placeId }}",
+            "Title": "={{ $json.title }}",
+            "State": "={{ $json.state }}",
+            "Status": "={{ $json.status }}",
+            "Google Maps URL": "={{ $json.googleMapsUrl }}",
+            "Reviews Count": "={{ $json.reviewsCount }}",
+            "Rating": "={{ $json.rating }}",
+            "Website": "={{ $json.website }}",
+            "Phone": "={{ $json.phone }}",
+            "Address": "={{ $json.address }}",
+            "EMAIL": "={{ $json.email }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "Place ID",
+              "displayName": "Place ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Title",
+              "displayName": "Title",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Category",
+              "displayName": "Category",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "City",
+              "displayName": "City",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "State",
+              "displayName": "State",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Address",
+              "displayName": "Address",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Phone",
+              "displayName": "Phone",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Website",
+              "displayName": "Website",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Rating",
+              "displayName": "Rating",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Reviews Count",
+              "displayName": "Reviews Count",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Google Maps URL",
+              "displayName": "Google Maps URL",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Status",
+              "displayName": "Status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "EMAIL",
+              "displayName": "EMAIL",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1216,
+        2480
+      ],
+      "id": "53e8dbb6-a987-40af-b58f-c8e198f2a8e5",
+      "name": "13 Save New Leads",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "7s6zyWsVYAQQKqx3",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "1-3bFU8C0HQnCOWGj0MrdScJ1OEl4Dj-oAUKclP-iRl8",
+          "mode": "list",
+          "cachedResultName": "setupLeadsSheet",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1-3bFU8C0HQnCOWGj0MrdScJ1OEl4Dj-oAUKclP-iRl8/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Sheet1",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1-3bFU8C0HQnCOWGj0MrdScJ1OEl4Dj-oAUKclP-iRl8/edit#gid=0"
+        },
+        "filtersUI": {
+          "values": [
+            {
+              "lookupColumn": "Status",
+              "lookupValue": "New"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1440,
+        2480
+      ],
+      "id": "a35d45c0-7a61-4453-8fc1-7cd034674899",
+      "name": "14 Read New Leads",
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "7s6zyWsVYAQQKqx3",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "value": "1-3bFU8C0HQnCOWGj0MrdScJ1OEl4Dj-oAUKclP-iRl8",
+          "mode": "list",
+          "cachedResultName": "setupLeadsSheet",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1-3bFU8C0HQnCOWGj0MrdScJ1OEl4Dj-oAUKclP-iRl8/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Sheet1",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1-3bFU8C0HQnCOWGj0MrdScJ1OEl4Dj-oAUKclP-iRl8/edit#gid=0"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Status": "Contacted",
+            "Place ID": "={{ $json['Place ID'] }}"
+          },
+          "matchingColumns": [
+            "Place ID"
+          ],
+          "schema": [
+            {
+              "id": "Place ID",
+              "displayName": "Place ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Title",
+              "displayName": "Title",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Category",
+              "displayName": "Category",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "City",
+              "displayName": "City",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "State",
+              "displayName": "State",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Address",
+              "displayName": "Address",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Phone",
+              "displayName": "Phone",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Website",
+              "displayName": "Website",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Rating",
+              "displayName": "Rating",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Reviews Count",
+              "displayName": "Reviews Count",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Google Maps URL",
+              "displayName": "Google Maps URL",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Status",
+              "displayName": "Status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "row_number",
+              "displayName": "row_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true,
+              "readOnly": true,
+              "removed": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        2784,
+        2080
+      ],
+      "id": "502204c6-cf29-4d00-9758-96665dc7d70a",
+      "name": "WA7 Mark as Contacted",
+      "alwaysOutputData": true,
+      "executeOnce": false,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "7s6zyWsVYAQQKqx3",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "6afb55e6-6299-43d2-8cfc-dde2b2f06b2c",
+              "leftValue": "={{ $json.PHONE }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.3,
+      "position": [
+        2336,
+        2272
+      ],
+      "id": "253cc274-52bd-4233-855e-d27bbdc7a581",
+      "name": "WA1 Filter Has Phone"
+    },
+    {
+      "parameters": {
+        "jsCode": "\nconst minDelay = 1;\nconst maxDelay = 15;\n\nreturn $input.all().map(item => {\n  const delaySeconds =\n    Math.floor(Math.random() * (maxDelay - minDelay + 1)) + minDelay;\n\n  return {\n    ...item,\n    json: {\n      ...item.json,\n      delaySeconds\n    }\n  };\n});\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2784,
+        2272
+      ],
+      "id": "edfe6bf5-6043-4512-b389-cf731c2c97e6",
+      "name": "WA3 Set Random Delay"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.url }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "text",
+              "value": "={{ $json.body.text }}"
+            },
+            {
+              "name": "number",
+              "value": "={{ $json.PHONE }}"
+            }
+          ]
+        },
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 6000
+            }
+          },
+          "timeout": 30000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3456,
+        2336
+      ],
+      "id": "8dc3eddd-9c7e-47be-8174-456c29ad227a",
+      "name": "WA6 Send WhatsApp",
+      "retryOnFail": false,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "0LZauc5X4jWIBNtz",
+          "name": "evolution_apikey"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const HOST = 'http://host.docker.internal:8080';\nconst INSTANCE = 'whatsapp_agent';\nconst base = `${HOST.replace(/\\/+$/, '')}`;\nconst sendUrl = `${base}/message/sendText/${encodeURIComponent(INSTANCE)}`;\nconst checkUrl = `${base}/chat/whatsappNumbers/${encodeURIComponent(INSTANCE)}`;\n\n// اسم الدولة (آخر جزء في Address) → كود الاتصال\nconst CC = {\n  'egypt': '20', 'saudi arabia': '966', 'united arab emirates': '971', 'qatar': '974', 'kuwait': '965', 'bahrain': '973', 'oman': '968',\n  'jordan': '962', 'lebanon': '961', 'iraq': '964', 'morocco': '212', 'algeria': '213', 'tunisia': '216', 'libya': '218', 'sudan': '249',\n  'turkey': '90', 'türkiye': '90', 'israel': '972', 'united kingdom': '44', 'ireland': '353', 'france': '33', 'germany': '49', 'spain': '34',\n  'italy': '39', 'portugal': '351', 'netherlands': '31', 'belgium': '32', 'switzerland': '41', 'austria': '43', 'sweden': '46', 'norway': '47',\n  'denmark': '45', 'finland': '358', 'poland': '48', 'greece': '30', 'united states': '1', 'usa': '1', 'canada': '1', 'mexico': '52',\n  'brazil': '55', 'argentina': '54', 'chile': '56', 'colombia': '57', 'peru': '51', 'australia': '61', 'new zealand': '64', 'india': '91',\n  'pakistan': '92', 'bangladesh': '880', 'indonesia': '62', 'malaysia': '60', 'singapore': '65', 'philippines': '63', 'thailand': '66',\n  'vietnam': '84', 'japan': '81', 'south korea': '82', 'china': '86', 'south africa': '27', 'nigeria': '234', 'kenya': '254', 'ghana': '233'\n};\n\n// دول فيها أرقام خدمة معروفة مش بتستقبل واتساب\nconst SKIP = [/^611[38]00\\d+$/, /^6113\\d{4}$/];\n\nconst JUNK_EMAIL_DOMAINS = [\n  'mhtml.blink',\n  'example.com',\n  'sentry.io',\n  'wixpress.com',\n  'domain.com',\n];\n\nconst FALLBACK_NODES = [\n  '05 Extract Contacts',\n  '06 Pick Primary Email',\n  '08 Remove Duplicates',\n  '03 Scrape Google Maps (Apify)',\n];\n\nfunction safeNodeItems(nodeName) {\n  try {\n    return $(nodeName).all() || [];\n  } catch (e) {\n    return [];\n  }\n}\n\nconst fallbackPool = FALLBACK_NODES.flatMap((name) =>\n  safeNodeItems(name)\n    .map((it) => it?.json)\n    .filter((j) => j && typeof j === 'object' && Object.keys(j).length > 0)\n);\n\nfunction findMatchedFallback(data) {\n  const pid = String(data['Place ID'] || data.placeId || data.place_id || '').trim();\n  if (pid) {\n    const byId = fallbackPool.find(\n      (p) => String(p.placeId || p.place_id || p['Place ID'] || '').trim() === pid\n    );\n    if (byId) return byId;\n  }\n\n  const title = String(data.Title || data.title || data.clinic || '').trim().toLowerCase();\n  if (title) {\n    const byTitle = fallbackPool.find(\n      (p) => String(p.title || p.Title || '').trim().toLowerCase() === title\n    );\n    if (byTitle) return byTitle;\n  }\n\n  return null;\n}\n\nfunction cleanEmail(val) {\n  const cleaned = String(val ?? '')\n    .trim()\n    .toLowerCase()\n    .replace(/^[(\"'<\\[]+|[)\"'\\].,;!?]+$/g, '');\n\n  if (!cleaned || !cleaned.includes('@')) return '';\n\n  const parts = cleaned.split('@');\n  if (parts.length !== 2 || !parts[0] || !parts[1] || !parts[1].includes('.')) {\n    return '';\n  }\n\n  const domain = parts[1];\n  if (\n    JUNK_EMAIL_DOMAINS.some((bad) => domain === bad || domain.endsWith(`.${bad}`)) ||\n    cleaned.includes('sentry') ||\n    cleaned.includes('noreply') ||\n    cleaned.includes('no-reply')\n  ) {\n    return '';\n  }\n\n  return cleaned;\n}\n\nfunction extractEmails(data) {\n  const fb = findMatchedFallback(data) || {};\n  const candidates = [];\n\n  const directFields = [\n    data.EMAIL,\n    data.email,\n    data.Email,\n    fb.EMAIL,\n    fb.email,\n    fb.Email,\n    data.gmail,\n    data.Gmail,\n    fb.gmail,\n    fb.Gmail,\n    data.allEmails,\n    data['All Emails'],\n    fb.allEmails,\n    fb['All Emails'],\n  ];\n\n  for (const field of directFields) {\n    if (!field) continue;\n    if (Array.isArray(field)) {\n      candidates.push(...field);\n    } else {\n      candidates.push(...String(field).split(/[\\s,;]+/));\n    }\n  }\n\n  if (Array.isArray(data.emails)) candidates.push(...data.emails);\n  if (Array.isArray(fb.emails)) candidates.push(...fb.emails);\n  if (Array.isArray(fb.apifyEmails)) candidates.push(...fb.apifyEmails);\n\n  const uniqueEmails = [];\n  for (const raw of candidates) {\n    const cleaned = cleanEmail(raw);\n    if (cleaned && !uniqueEmails.includes(cleaned)) {\n      uniqueEmails.push(cleaned);\n    }\n  }\n\n  const email = uniqueEmails[0] || '';\n  const gmail =\n    uniqueEmails.find((e) => e.endsWith('@gmail.com') || e.endsWith('@googlemail.com')) || '';\n\n  return { email, gmail };\n}\n\nfunction countryCode(address, fallbackCountry = '') {\n  const last = String(address || '').split(',').pop().trim().toLowerCase();\n  if (CC[last]) return CC[last];\n\n  const fb = String(fallbackCountry || '').trim().toLowerCase();\n  if (CC[fb]) return CC[fb];\n\n  const upper = String(fallbackCountry || '').trim().toUpperCase();\n  const isoMap = {\n    AU: '61', EG: '20', SA: '966', AE: '971', QA: '974', KW: '965',\n    BH: '973', OM: '968', US: '1', GB: '44', DE: '49', FR: '33',\n    ES: '34', IT: '39', PT: '351', CA: '1', NZ: '64'\n  };\n  return isoMap[upper] || null;\n}\n\nfunction normalize(raw, cc) {\n  let p = String(raw ?? '').trim();\n  if (!p) return null;\n\n  p = p.replace(/\\(0\\)/g, '');\n  const intl = p.startsWith('+') || p.startsWith('00');\n  let d = p.replace(/\\D/g, '');\n\n  if (p.startsWith('00')) {\n    d = d.slice(2);\n  }\n\n  if (!intl) {\n    if (!cc) return null;\n    d = d.startsWith('0')\n      ? cc + d.slice(1)\n      : (d.startsWith(cc) ? d : cc + d);\n  }\n\n  if (cc && d.startsWith(cc + '0') && d.length > cc.length + 8) {\n    d = cc + d.slice(cc.length + 1);\n  }\n\n  return d.length >= 8 && d.length <= 15 ? d : null;\n}\n\nconst out = [];\n\nfor (const item of $input.all()) {\n  const d = item.json || {};\n  const sheetPhone = String(d.Phone ?? d.phone ?? d.cleanPhone ?? '').trim();\n  const cc = countryCode(d.Address || d.address, d.countryCode || d.Country || '');\n  const digits = normalize(sheetPhone, cc);\n  const text = String(d.outreach_message || d.message || '').trim();\n  const { email, gmail } = extractEmails(d);\n\n  let reason = null;\n  if (!digits) reason = 'no/invalid phone';\n  else if (!text) reason = 'no message';\n  else if (SKIP.some(r => r.test(digits))) reason = 'service number';\n\n  out.push({\n    json: {\n      'Place ID': d['Place ID'] || d.placeId || '',\n      clinic: d.Title || d.title || null,\n      PHONE: sheetPhone,\n      digits: digits || '',\n      email,\n      gmail,\n      hasEmail: Boolean(email),\n      hasGmail: Boolean(gmail),\n      text,\n      can_check: !reason,\n      skip_reason: reason,\n      sendUrl,\n      checkUrl\n    },\n    pairedItem: item.pairedItem\n  });\n}\n\nreturn out;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1888,
+        2480
+      ],
+      "id": "84e66a94-fed2-4150-8fac-185102a0ad43",
+      "name": "16 Validate Contact Data"
+    },
+    {
+      "parameters": {
+        "jsCode": "// n8n Code node (Run Once for All Items)\n// Input: { phone, countryCode }  countryCode = dial code such as 20, 61, 34\n// countryCode is needed only for local numbers (without + or 00)\nconst KEEP_ZERO = ['39', '225', '242']; // the leading 0 is part of the number\n\nfunction normalize(phone, countryCode) {\n  const raw = String(phone ?? '')\n    .replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d))\n    .replace(/\\(0\\)/g, '') // +44 (0) 7911...\n    .trim();\n  const cc = String(countryCode ?? '').replace(/\\D/g, '');\n  let n = raw.replace(/\\D/g, '');\n\n  if (raw.startsWith('+')) {\n    // already international\n  } else if (cc === '61' && n.startsWith('0011')) {\n    n = n.slice(4);\n  } else if (cc === '1' && n.startsWith('011')) {\n    n = n.slice(3);\n  } else if (n.startsWith('00')) {\n    n = n.slice(2);\n  } else if (cc) {\n    if (cc === '36' && n.startsWith('06')) n = n.slice(2);\n    else if (cc === '7' && n.length === 11 && n.startsWith('8')) n = n.slice(1);\n    else if (cc === '1' && n.length === 11 && n.startsWith('1')) n = n.slice(1);\n    else if (n.startsWith('0') && !KEEP_ZERO.includes(cc)) n = n.slice(1);\n    n = cc + n;\n  } else if (n.startsWith('0')) {\n    return null; // local number with unknown country\n  }\n\n  return /^[1-9]\\d{6,14}$/.test(n) ? n : null;\n}\n\nreturn $input.all().map((item, i) => {\n  const number = normalize(item.json.phone, item.json.countryCode);\n  return {\n    json: { ...item.json, number, valid: number !== null },\n    pairedItem: { item: i },\n  };\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2112,
+        2480
+      ],
+      "id": "2d131e02-3c7b-4587-a18f-f1ad256dd423",
+      "name": "17 Normalize Phone"
+    },
+    {
+      "parameters": {
+        "jsCode": "const firecrawlItems = $input.all();\nlet apifyItems = [];\ntry {\n  apifyItems = $('03 Scrape Google Maps (Apify)').all() || [];\n} catch (e) {\n  apifyItems = [];\n}\n\nfunction collectText(value, output = [], depth = 0) {\n  if (depth > 7 || value == null) return output;\n  if (typeof value === 'string') {\n    output.push(value);\n    return output;\n  }\n  if (Array.isArray(value)) {\n    for (const item of value) collectText(item, output, depth + 1);\n    return output;\n  }\n  if (typeof value === 'object') {\n    for (const val of Object.values(value)) collectText(val, output, depth + 1);\n  }\n  return output;\n}\n\nfunction normalizeNumber(value) {\n  try {\n    value = decodeURIComponent(String(value));\n  } catch (e) {\n    value = String(value);\n  }\n  const digits = value.replace(/\\D/g, '');\n  return digits.length >= 7 && digits.length <= 15 ? digits : '';\n}\n\nfunction cleanUrl(url) {\n  return url.replace(/&amp;/gi, '&').replace(/[),.;\\]]+$/, '').trim();\n}\n\nfunction cleanEmailAddress(val) {\n  return String(val || '')\n    .trim()\n    .toLowerCase()\n    .replace(/^[(\"'<\\[]+|[)\"'\\].,;!?]+$/g, '');\n}\n\nfunction extractContacts(scrapedData, leadData) {\n  const allText = collectText(scrapedData)\n    .join('\\n')\n    .replace(/\\\\\\//g, '/')\n    .replace(/&amp;/gi, '&');\n\n  // 1. WhatsApp links\n  const whatsappRegex = /(?:https?:\\/\\/)?(?:api\\.whatsapp\\.com|web\\.whatsapp\\.com|whatsapp\\.com|wa\\.me)\\/[^\\s\"'<>\\\\]+/gi;\n  const whatsappProtocolRegex = /whatsapp:\\/\\/[^\\s\"'<>\\\\]+/gi;\n  const whatsappLinks = [\n    ...(allText.match(whatsappRegex) || []),\n    ...(allText.match(whatsappProtocolRegex) || []),\n  ]\n    .map(cleanUrl)\n    .filter((url, index, arr) => arr.indexOf(url) === index);\n\n  // 2. WhatsApp numbers\n  const whatsappNumbers = [];\n  for (const link of whatsappLinks) {\n    let decoded = link;\n    try {\n      decoded = decodeURIComponent(link);\n    } catch (e) {}\n    const waMeMatch = decoded.match(/wa\\.me\\/(\\+?\\d{7,15})/i);\n    const phoneMatch = decoded.match(/[?&]phone=(\\+?[\\d\\s().-]{7,20})/i);\n    const number = waMeMatch\n      ? normalizeNumber(waMeMatch[1])\n      : phoneMatch\n        ? normalizeNumber(phoneMatch[1])\n        : '';\n    if (number && !whatsappNumbers.includes(number)) whatsappNumbers.push(number);\n  }\n\n  // 3. Emails (Apify + Website)\n  const emailRegex = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}/g;\n  const emails = Array.isArray(leadData.emails)\n    ? leadData.emails.map(cleanEmailAddress).filter(Boolean)\n    : [];\n\n  const mailtoRegex = /mailto:([^?\\s\"'<>]+)/gi;\n  let mailtoMatch;\n  while ((mailtoMatch = mailtoRegex.exec(allText)) !== null) {\n    const email = cleanEmailAddress(mailtoMatch[1].replace(/&amp;/gi, '&'));\n    if (emailRegex.test(email) && !emails.includes(email)) emails.push(email);\n    emailRegex.lastIndex = 0;\n  }\n\n  const foundEmails = allText.match(emailRegex) || [];\n  for (const rawEmail of foundEmails) {\n    const email = cleanEmailAddress(rawEmail);\n    if (email && !emails.includes(email)) emails.push(email);\n  }\n\n  const gmail = emails.find((e) => e.endsWith('@gmail.com')) || '';\n\n  // 4. Ordinary phone numbers\n  const websitePhones = [];\n  function addWebsitePhone(value) {\n    const number = normalizeNumber(value);\n    if (number && !websitePhones.includes(number)) websitePhones.push(number);\n  }\n  addWebsitePhone(leadData.phone);\n  addWebsitePhone(leadData.phoneUnformatted);\n\n  const telRegex = /\\btel:\\s*([+()\\d][+()\\d\\s.-]{5,22})/gi;\n  let telMatch;\n  while ((telMatch = telRegex.exec(allText)) !== null) addWebsitePhone(telMatch[1]);\n\n  const contactPhoneRegex = /\\b(?:phone|call(?:\\s+us)?|contact(?:\\s+us)?|reception|telephone|mobile)\\b[^\\d+]{0,45}(\\+?\\d[\\d\\s().-]{5,22}\\d)/gi;\n  let contactMatch;\n  while ((contactMatch = contactPhoneRegex.exec(allText)) !== null) addWebsitePhone(contactMatch[1]);\n\n  return {\n    whatsappNumber: whatsappNumbers[0] || '',\n    whatsappNumbers,\n    whatsappLink: whatsappLinks[0] || '',\n    whatsappLinks,\n    email: emails[0] || '',\n    gmail,\n    emails,\n    websitePhone: websitePhones[0] || '',\n    websitePhones,\n    hasWhatsApp: whatsappNumbers.length > 0 || whatsappLinks.length > 0,\n    hasEmail: emails.length > 0,\n  };\n}\n\nreturn firecrawlItems.map((item, idx) => {\n  const scrapedData = item.json || {};\n  const leadData = apifyItems[idx]?.json || {};\n  const contacts = extractContacts(scrapedData, leadData);\n\n  return {\n    json: {\n      ...leadData,\n      ...contacts,\n      scrapedSuccess: Boolean(scrapedData.success),\n    },\n  };\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        2064
+      ],
+      "id": "cdec452f-847d-45ff-92b8-d6fb10fba3e1",
+      "name": "05 Extract Contacts"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:8080/chat/whatsappNumbers/whatsapp_agent",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"numbers\": [\n    \"{{ String($json.whatsappNumber || $json.cleanPhone || $json.websitePhone || '').replace(/\\D/g, '') }}\"\n  ]\n}",
+        "options": {}
+      },
+      "name": "09 Check WhatsApp Number",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        320,
+        2480
+      ],
+      "id": "db5a65d1-a51b-4c4a-ba7c-e02eed910ab8",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "0LZauc5X4jWIBNtz",
+          "name": "evolution_apikey"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "has-whatsapp",
+              "leftValue": "={{ $json.exists }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "exists",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "10 IF Has WhatsApp",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        544,
+        2480
+      ],
+      "id": "f4775c84-7c23-4122-ae4d-8f1ad4e313fb"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.firecrawl.dev/v1/scrape",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": []
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ url: $json.website || $json.Website || '', formats: ['markdown', 'html'] }) }}",
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 2000
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        656,
+        2064
+      ],
+      "id": "9f4b4764-d56c-445e-8578-82d5281d54fb",
+      "name": "04 Scrape Website (Firecrawl)",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "k0ITqxALy3jkoefS",
+          "name": "Header Auth account 2"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/nwua9Gu5YrADL7ZDj/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": []
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({\n  city: $json.city || '',\n  countryCode: $json.country_code,\n  language: $json.language || 'en',\n  locationQuery: $json.location_query,\n  searchStringsArray: $json.search_strings,\n  maxCrawledPlacesPerSearch: $json.max_per_search || 50,\n  skipClosedPlaces: true,\n  enableCompetitorAnalysis: false,\n  includeWebResults: false,\n  maximumLeadsEnrichmentRecords: 0,\n  scrapeContacts: true,\n  scrapeDirectories: false,\n  scrapeImageAuthors: false,\n  scrapeOrderOnline: false,\n  scrapePlaceDetailPage: true,\n  scrapeReviewsPersonalData: false,\n  scrapeTableReservationProvider: false,\n  verifyLeadsEnrichmentEmails: false,\n  scrapeSocialMediaProfiles: {\n    facebooks: true,\n    instagrams: true,\n    tiktoks: false,\n    twitters: false,\n    youtubes: false\n  }\n}) }}",
+        "options": {
+          "timeout": 300000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        432,
+        2064
+      ],
+      "id": "86159445-b140-4350-be31-ff41eb6873a9",
+      "name": "03 Scrape Google Maps (Apify)",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 5000,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "NOLVMaOS3HtVoRsA",
+          "name": "Header Auth account 3"
+        }
+      },
+      "notes": "Credential Header Auth: Name=Authorization, Value=Bearer <APIFY_TOKEN>"
+    },
+    {
+      "parameters": {
+        "jsCode": "return $input.all().map((item) => {\n  const d = item.json || {};\n\n  const emails = Array.isArray(d.emails) ? d.emails : [];\n  const gmail = emails.find((e) => String(e).toLowerCase().endsWith('@gmail.com')) || '';\n  const email = emails[0] || '';\n\n  return {\n    json: {\n      ...d,\n      email,\n      gmail,\n    },\n    pairedItem: item.pairedItem,\n  };\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1104,
+        2064
+      ],
+      "id": "2517163d-e72a-4888-b334-49212c2e9acd",
+      "name": "06 Pick Primary Email"
+    },
+    {
+      "parameters": {
+        "jsCode": "const inputItems = $input.all() || [];\n\nconst DEFAULT_COUNTRY_CODE = '44'; // UK country code\n\nconst junkEmailDomains = [\n  'mhtml.blink',\n  'example.com',\n  'sentry.io',\n  'wixpress.com',\n  'domain.com',\n];\n\nconst ignoredCategories = [\n  'bus stop',\n  'transport hub',\n  'train station',\n  'subway station',\n];\n\nfunction cleanEmailAddress(val) {\n  const cleaned = String(val || '')\n    .trim()\n    .toLowerCase()\n    .replace(/^[(\"'<\\[]+|[)\"'\\].,;!?]+$/g, '');\n\n  if (!cleaned || !cleaned.includes('@')) return '';\n\n  const domain = cleaned.split('@')[1] || '';\n  if (\n    junkEmailDomains.some((bad) => domain === bad || domain.endsWith(`.${bad}`)) ||\n    cleaned.includes('sentry') ||\n    cleaned.includes('noreply') ||\n    cleaned.includes('no-reply')\n  ) {\n    return '';\n  }\n\n  return cleaned;\n}\n\nfunction formatWhatsAppPhone(val, countryCode = DEFAULT_COUNTRY_CODE) {\n  let digits = String(val || '').replace(/\\D/g, '');\n  if (!digits) return '';\n\n  // Remove international leading \"00\"\n  if (digits.startsWith('00')) {\n    digits = digits.slice(2);\n  }\n\n  // If already starts with country code and length is valid\n  if (digits.startsWith(countryCode) && digits.length >= 10 && digits.length <= 15) {\n    return digits;\n  }\n\n  // Local number starting with single \"0\" (e.g. UK 07... or 020...)\n  if (digits.startsWith('0') && !digits.startsWith('00')) {\n    const withoutZero = digits.slice(1);\n    const withCode = `${countryCode}${withoutZero}`;\n    return withCode.length >= 10 && withCode.length <= 15 ? withCode : '';\n  }\n\n  // General international number with valid length\n  if (digits.length >= 10 && digits.length <= 15) {\n    return digits;\n  }\n\n  return '';\n}\n\nconst seenPlaceIds = new Set();\nconst seenPhones = new Set();\nconst output = [];\n\nfor (let index = 0; index < inputItems.length; index++) {\n  const d = inputItems[index]?.json || {};\n  if (!Object.keys(d).length) continue;\n\n  const categoryLower = String(d.mainCategory || d.categoryName || '').trim().toLowerCase();\n  if (ignoredCategories.includes(categoryLower)) {\n    continue;\n  }\n\n  const realPlaceId = String(\n    d.placeId || d.place_id || d['Place ID'] || d.googlePlaceId || ''\n  ).trim();\n  const placeId = realPlaceId || `missing_place_${index + 1}`;\n\n  const whatsappNumber = formatWhatsAppPhone(\n    d.whatsappNumber || d.cleanPhone || d.phoneUnformatted || d.phone || ''\n  );\n\n  // منع التكرار داخل نفس القائمة عبر placeId أو رقم الواتساب المنسق\n  if (\n    (realPlaceId && seenPlaceIds.has(realPlaceId)) ||\n    (whatsappNumber && seenPhones.has(whatsappNumber))\n  ) {\n    continue;\n  }\n\n  if (realPlaceId) seenPlaceIds.add(realPlaceId);\n  if (whatsappNumber) seenPhones.add(whatsappNumber);\n\n  const rawEmails = Array.isArray(d.emails)\n    ? d.emails\n    : [d.email, d.gmail].filter(Boolean);\n\n  const validEmails = [];\n  for (const e of rawEmails) {\n    const clean = cleanEmailAddress(e);\n    if (clean && !validEmails.includes(clean)) {\n      validEmails.push(clean);\n    }\n  }\n\n  const finalEmail = validEmails[0] || '';\n  const finalGmail = validEmails.find((e) => e.endsWith('@gmail.com')) || '';\n\n  const categoriesArr = Array.isArray(d.categories) ? d.categories.filter(Boolean) : [];\n  const allCategories = categoriesArr.length\n    ? categoriesArr.join(', ')\n    : (d.mainCategory || d.categoryName || '');\n\n  const hoursText = Array.isArray(d.openingHours) && d.openingHours.length\n    ? d.openingHours\n        .filter(Boolean)\n        .map((h) => `${h.day || ''}: ${h.hours || ''}`.trim())\n        .join(' | ')\n    : (typeof d.openingHours === 'string' ? d.openingHours : '');\n\n  const safePhone = whatsappNumber ? `'${whatsappNumber}` : '';\n\n  output.push({\n    json: {\n      placeId,\n      title: String(d.title || '').trim(),\n      mainCategory: d.mainCategory || d.categoryName || '',\n      allCategories,\n      city: d.city || '',\n      state: d.state || '',\n      address: d.address || '',\n      phone: safePhone,\n      email: finalEmail,\n      gmail: finalGmail,\n      whatsappNumber,\n      hasWhatsAppCandidate: Boolean(whatsappNumber),\n      website: d.website || '',\n      rating: d.rating ?? d.totalScore ?? '',\n      reviewsCount: d.reviewsCount ?? 0,\n      openingHours: hoursText,\n      googleMapsUrl: d.googleMapsUrl || d.url || '',\n      scrapedAt: d.scrapedAt || '',\n      status: d.status || 'New',\n    },\n  });\n}\n\nreturn output;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        992,
+        2480
+      ],
+      "id": "ae8749ff-890e-47a9-9530-2c605582d08e",
+      "name": "12 Map Sheet Fields"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "6afb55e6-6299-43d2-8cfc-dde2b2f06b2c",
+              "leftValue": "={{ $json.email }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.3,
+      "position": [
+        2336,
+        2624
+      ],
+      "id": "6df3a31e-2e9b-4b4f-bc54-ce445c82efe1",
+      "name": "EM1 Filter Has Email"
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        2560,
+        2624
+      ],
+      "id": "d8a916c9-f6bf-4d15-9f95-6819f71e5758",
+      "name": "EM2 Loop Leads"
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $json.email }}",
+        "subject": "={{ $json.emailSubject }}",
+        "message": "={{ $json.emailHtml }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        3456,
+        2624
+      ],
+      "id": "baa25284-d3f0-4d15-97bb-83fccf34752b",
+      "name": "EM6 Send Email (Gmail)",
+      "webhookId": "ef337848-455b-4f9f-8f16-78e689237acc",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "oBPLpiai75HClbw0",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "amount": "={{ Math.floor(Math.random() * 15) + 1 }}"
+      },
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        3232,
+        2560
+      ],
+      "id": "35ce4afb-ab54-43e8-abfe-0b541d281319",
+      "name": "EM5 Wait 1-15s",
+      "webhookId": "5c5e797d-e931-4bee-bde2-7e52ff389a3c"
+    },
+    {
+      "parameters": {
+        "jsCode": "\nconst minDelay = 1;\nconst maxDelay = 15;\n\nreturn $input.all().map(item => {\n  const delaySeconds =\n    Math.floor(Math.random() * (maxDelay - minDelay + 1)) + minDelay;\n\n  return {\n    ...item,\n    json: {\n      ...item.json,\n      delaySeconds\n    }\n  };\n});\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3008,
+        2560
+      ],
+      "id": "9d38d3c9-f074-4a79-95b0-cba9ec40d475",
+      "name": "EM4 Set Random Delay"
+    },
+    {
+      "parameters": {
+        "jsCode": "const STRICT_GMAIL_ONLY = false; // اجعلها true لو تريد الإرسال لعناوين @gmail.com فقط\nconst ALLOW_NHS_EMAILS = true;   // اجعلها false لو لا تريد إرسال إيميلات outreach لنطاقات NHS\n\n// رقم واتسابك الخاص بصيغة مصر الدولية\nconst MY_WHATSAPP_NUMBER = '+201551319329';\n\nconst FREE_PROVIDERS = [\n  'hotmail.com',\n  'outlook.com',\n  'live.com',\n  'msn.com',\n  'yahoo.com',\n  'yahoo.co.uk',\n  'icloud.com',\n  'aol.com',\n  'proton.me',\n  'protonmail.com',\n  'gmx.com',\n];\n\nfunction cleanEmail(val) {\n  const cleaned = String(val ?? '')\n    .trim()\n    .toLowerCase()\n    .replace(/^[(\"'<\\[]+|[)\"'\\].,;!?]+$/g, '');\n\n  if (!cleaned || !cleaned.includes('@')) return '';\n  const parts = cleaned.split('@');\n  if (parts.length !== 2 || !parts[0] || !parts[1] || !parts[1].includes('.')) return '';\n  return cleaned;\n}\n\nfunction detectEmailType(email) {\n  const clean = cleanEmail(email);\n  if (!clean) return 'none';\n\n  const domain = clean.split('@')[1] || '';\n\n  if (domain === 'gmail.com' || domain === 'googlemail.com') {\n    return 'gmail';\n  }\n\n  if (domain === 'nhs.net' || domain.endsWith('.nhs.uk')) {\n    return 'healthcare_nhs';\n  }\n\n  if (FREE_PROVIDERS.some((fp) => domain === fp || domain.endsWith(`.${fp}`))) {\n    return 'free_provider';\n  }\n\n  return 'custom_domain';\n}\n\nfunction escapeHtml(str) {\n  return String(str ?? '')\n    .replace(/&/g, '&amp;')\n    .replace(/</g, '&lt;')\n    .replace(/>/g, '&gt;')\n    .replace(/\"/g, '&quot;')\n    .replace(/'/g, '&#39;');\n}\n\nfunction normalizeEgyptWhatsapp(phone) {\n  let digits = String(phone ?? '').replace(/\\D/g, '');\n  if (!digits) return '';\n  if (digits.startsWith('0020')) digits = digits.slice(2);\n  else if (digits.startsWith('0')) digits = `20${digits.slice(1)}`;\n  else if (!digits.startsWith('20')) digits = `20${digits}`;\n  return `+${digits}`;\n}\n\nfunction formatWaLink(phone) {\n  const digits = normalizeEgyptWhatsapp(phone).replace(/\\D/g, '');\n  return digits ? `https://wa.me/${digits}` : '';\n}\n\nfunction buildCleanEmailHtml({ clinicName, city, rating, reviewsCount, myWhatsapp }) {\n  const safeClinic = escapeHtml(clinicName);\n  const safeCity = escapeHtml(city || 'your area');\n  const safeWhatsapp = escapeHtml(myWhatsapp || '');\n  const waLink = formatWaLink(myWhatsapp);\n\n  const observationLine =\n    rating && Number(reviewsCount) > 0\n      ? `I came across ${safeClinic} in ${safeCity} and noticed your ${escapeHtml(rating)}/5 rating across ${escapeHtml(reviewsCount)} reviews.`\n      : `I came across ${safeClinic} in ${safeCity} and wanted to reach out with a quick idea for your clinic.`;\n\n  const whatsappLine = safeWhatsapp\n    ? waLink\n      ? `<br />WhatsApp: <a href=\"${escapeHtml(waLink)}\" style=\"color:#202124; text-decoration:underline;\">${safeWhatsapp}</a>`\n      : `<br />WhatsApp: ${safeWhatsapp}`\n    : '';\n\n  return `<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"UTF-8\" />\n</head>\n<body style=\"margin:0; padding:16px; font-family: Arial, Helvetica, sans-serif; font-size:14px; line-height:1.65; color:#202124; background-color:#ffffff;\">\n  <div style=\"max-width:650px;\">\n    <p style=\"margin:0 0 14px 0;\">Hi ${safeClinic} Team,</p>\n\n    <p style=\"margin:0 0 14px 0;\">I’m Faris, and I build AI automation workflows for clinics to help solve everyday front-desk bottlenecks and missed patient inquiries.</p>\n\n    <p style=\"margin:0 0 14px 0;\">${observationLine}</p>\n\n    <p style=\"margin:0 0 10px 0;\">Here are some of the practical problems I help clinics solve:</p>\n\n    <ul style=\"margin:0 0 16px 0; padding-left:22px;\">\n      <li style=\"margin-bottom:6px;\">Slow replies to patient questions on WhatsApp and messages during busy hours.</li>\n      <li style=\"margin-bottom:6px;\">Manual appointment booking, confirmations, and reminder follow-ups.</li>\n      <li style=\"margin-bottom:6px;\">Missed appointments and no-shows caused by lack of timely reminders.</li>\n      <li style=\"margin-bottom:6px;\">Disconnected inquiries between your website, messages, and booking workflow.</li>\n    </ul>\n\n    <p style=\"margin:0 0 14px 0;\">I’m focused on practical automation that reduces repetitive admin work and gives patients a faster, smoother experience.</p>\n\n    <p style=\"margin:0 0 16px 0;\">Would you be open to a quick chat or short demo to see how this could help ${safeClinic}?</p>\n\n    <p style=\"margin:0;\">Best regards,<br />Faris Lashen${whatsappLine}</p>\n  </div>\n</body>\n</html>`.trim();\n}\n\nconst out = [];\n\nfor (const item of $input.all()) {\n  const d = item.json || {};\n\n  const directGmail = cleanEmail(d.gmail);\n  const fallbackEmail = cleanEmail(d.email);\n  const resolvedGmail =\n    directGmail ||\n    (fallbackEmail.endsWith('@gmail.com') || fallbackEmail.endsWith('@googlemail.com')\n      ? fallbackEmail\n      : '');\n\n  const targetEmail = resolvedGmail || (STRICT_GMAIL_ONLY ? '' : fallbackEmail);\n  const emailType = detectEmailType(targetEmail);\n  const canSendEmail =\n    Boolean(targetEmail) && (emailType !== 'healthcare_nhs' || ALLOW_NHS_EMAILS);\n\n  const clinicName = String(d.clinic || d.Title || d.title || 'your clinic').trim();\n  const city = String(d.city || d.City || '').trim();\n  const rating = d.rating ?? d.Rating ?? d.totalScore ?? '';\n  const reviewsCount = d.reviewsCount ?? d['Reviews Count'] ?? '';\n  const myWhatsapp = normalizeEgyptWhatsapp(MY_WHATSAPP_NUMBER);\n\n  const emailSubject = `Quick automation idea for ${clinicName}`;\n\n  const emailText = [\n    `Hi ${clinicName} Team,`,\n    '',\n    `I’m Faris, and I build AI automation workflows for clinics to help solve everyday front-desk bottlenecks and missed patient inquiries.`,\n    '',\n    rating && Number(reviewsCount) > 0\n      ? `I came across ${clinicName} in ${city || 'your area'} and noticed your ${rating}/5 rating across ${reviewsCount} reviews.`\n      : `I came across ${clinicName} in ${city || 'your area'} and wanted to reach out with a quick idea for your clinic.`,\n    '',\n    `Here are some of the practical problems I help clinics solve:`,\n    `- Slow replies to patient questions on WhatsApp and messages during busy hours.`,\n    `- Manual appointment booking, confirmations, and reminder follow-ups.`,\n    `- Missed appointments and no-shows caused by lack of timely reminders.`,\n    `- Disconnected inquiries between your website, messages, and booking workflow.`,\n    '',\n    `I’m focused on practical automation that reduces repetitive admin work and gives patients a faster, smoother experience.`,\n    '',\n    `Would you be open to a quick chat or short demo to see how this could help ${clinicName}?`,\n    '',\n    `Best regards,`,\n    `Faris Lashen`,\n    myWhatsapp ? `WhatsApp: ${myWhatsapp}` : '',\n  ]\n    .filter((line) => line !== undefined)\n    .join('\\n')\n    .replace(/\\n{3,}/g, '\\n\\n')\n    .trim();\n\n  const emailHtml = buildCleanEmailHtml({\n    clinicName,\n    city,\n    rating,\n    reviewsCount,\n    myWhatsapp,\n  });\n\n  out.push({\n    json: {\n      ...d,\n      gmail: resolvedGmail,\n      targetEmail,\n      emailType,\n      hasTargetEmail: Boolean(targetEmail),\n      isGmailTarget: emailType === 'gmail',\n      canSendEmail,\n      emailSubject,\n      emailText,\n      emailHtml,\n      email_status: !targetEmail\n        ? 'missing_email'\n        : canSendEmail\n          ? 'ready_to_send'\n          : 'skipped_nhs',\n    },\n    pairedItem: item.pairedItem,\n  });\n}\n\nreturn out;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2784,
+        2560
+      ],
+      "id": "73442f20-e3e7-4ee6-828d-7b8b7b5022d6",
+      "name": "EM3 Build Email"
+    },
+    {
+      "parameters": {
+        "formTitle": "UK Clinics Lead Scraper",
+        "formDescription": "Enter search parameters for clinic discovery and outreach.",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "search_strings",
+              "placeholder": "Clinics",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "city",
+              "placeholder": "London",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "country_code",
+              "placeholder": "gb",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "max_per_search",
+              "fieldType": "number",
+              "placeholder": "100",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "notify_number",
+              "placeholder": "201551319329"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.6,
+      "position": [
+        -16,
+        2064
+      ],
+      "id": "7a806e13-e161-4de0-b417-f39fca20b79b",
+      "name": "01 Form - Lead Search",
+      "webhookId": "ff433736-e06c-41fe-9d5e-f2ea43fdb058"
+    },
+    {
+      "parameters": {
+        "content": "## 1. Input\nالفورم وإعدادات البحث",
+        "height": 360,
+        "width": 480,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -96,
+        1872
+      ],
+      "id": "fc05ec02-84e6-4e92-8d17-d85f8a57ba8c",
+      "name": "Note 1. Input"
+    },
+    {
+      "parameters": {
+        "content": "## 2. Data Collection\nApify ثم Firecrawl ثم استخراج الإيميل والتليفون",
+        "height": 360,
+        "width": 960,
+        "color": 5
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        336,
+        1872
+      ],
+      "id": "c51005f5-ff94-4906-aba9-973fca87ef27",
+      "name": "Note 2. Data Collection"
+    },
+    {
+      "parameters": {
+        "content": "## 3. Dedup + Storage\nGoogle Sheets هو قاعدة البيانات. منع التكرار بـ Place ID والتليفون. نودز 09 و10 متعطلين",
+        "height": 360,
+        "width": 1920,
+        "color": 4
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -256,
+        2288
+      ],
+      "id": "84ce465e-d856-4637-940e-d33b8a091d18",
+      "name": "Note 3. Dedup + Storage"
+    },
+    {
+      "parameters": {
+        "content": "## 4. Message + Validation\nقراءة Status = New وتجهيز الرسالة، وبعدها مسارين: WhatsApp وEmail",
+        "height": 360,
+        "width": 800,
+        "color": 3
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1536,
+        2288
+      ],
+      "id": "3e6e8544-e2d0-4f16-b6fb-25c1e625f639",
+      "name": "Note 4. Message + Validation"
+    },
+    {
+      "parameters": {
+        "content": "## 5A. WhatsApp Channel\nEvolution API، رسالة واحدة في كل لفة، وبعدها تحديث Status",
+        "height": 540,
+        "width": 1480,
+        "color": 6
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2208,
+        1952
+      ],
+      "id": "c42b56fa-f932-4873-a982-386bdcd782f3",
+      "name": "Note 5A. WhatsApp Channel"
+    },
+    {
+      "parameters": {
+        "content": "## 5B. Email Channel\nGmail، رسالة واحدة في كل لفة",
+        "height": 500,
+        "width": 1480,
+        "color": 2
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2208,
+        2288
+      ],
+      "id": "c0c8ed7a-3caf-4cc7-a27e-6019a408af27",
+      "name": "Note 5B. Email Channel"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "02 Set Search Config": {
+      "main": [
+        [
+          {
+            "node": "03 Scrape Google Maps (Apify)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "15 Build WhatsApp Message": {
+      "main": [
+        [
+          {
+            "node": "16 Validate Contact Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WA4 Wait 1-15s": {
+      "main": [
+        [
+          {
+            "node": "WA5 Prepare Payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WA5 Prepare Payload": {
+      "main": [
+        [
+          {
+            "node": "WA6 Send WhatsApp",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WA2 Loop Leads": {
+      "main": [
+        [
+          {
+            "node": "WA7 Mark as Contacted",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "WA3 Set Random Delay",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "08 Remove Duplicates": {
+      "main": [
+        [
+          {
+            "node": "09 Check WhatsApp Number",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "07 Read Existing Leads": {
+      "main": [
+        [
+          {
+            "node": "08 Remove Duplicates",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "11 Clean Lead Data": {
+      "main": [
+        [
+          {
+            "node": "12 Map Sheet Fields",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "13 Save New Leads": {
+      "main": [
+        [
+          {
+            "node": "14 Read New Leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "14 Read New Leads": {
+      "main": [
+        [
+          {
+            "node": "15 Build WhatsApp Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WA1 Filter Has Phone": {
+      "main": [
+        [
+          {
+            "node": "WA2 Loop Leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WA3 Set Random Delay": {
+      "main": [
+        [
+          {
+            "node": "WA4 Wait 1-15s",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WA6 Send WhatsApp": {
+      "main": [
+        [
+          {
+            "node": "WA2 Loop Leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "16 Validate Contact Data": {
+      "main": [
+        [
+          {
+            "node": "17 Normalize Phone",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "17 Normalize Phone": {
+      "main": [
+        [
+          {
+            "node": "WA1 Filter Has Phone",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "EM1 Filter Has Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "05 Extract Contacts": {
+      "main": [
+        [
+          {
+            "node": "06 Pick Primary Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "09 Check WhatsApp Number": {
+      "main": [
+        [
+          {
+            "node": "10 IF Has WhatsApp",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "10 IF Has WhatsApp": {
+      "main": [
+        [
+          {
+            "node": "11 Clean Lead Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "04 Scrape Website (Firecrawl)": {
+      "main": [
+        [
+          {
+            "node": "05 Extract Contacts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "03 Scrape Google Maps (Apify)": {
+      "main": [
+        [
+          {
+            "node": "04 Scrape Website (Firecrawl)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "06 Pick Primary Email": {
+      "main": [
+        [
+          {
+            "node": "07 Read Existing Leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "12 Map Sheet Fields": {
+      "main": [
+        [
+          {
+            "node": "13 Save New Leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "EM1 Filter Has Email": {
+      "main": [
+        [
+          {
+            "node": "EM2 Loop Leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "EM2 Loop Leads": {
+      "main": [
+        [],
+        [
+          {
+            "node": "EM3 Build Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "EM6 Send Email (Gmail)": {
+      "main": [
+        [
+          {
+            "node": "EM2 Loop Leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "EM5 Wait 1-15s": {
+      "main": [
+        [
+          {
+            "node": "EM6 Send Email (Gmail)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "EM4 Set Random Delay": {
+      "main": [
+        [
+          {
+            "node": "EM5 Wait 1-15s",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "EM3 Build Email": {
+      "main": [
+        [
+          {
+            "node": "EM4 Set Random Delay",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "01 Form - Lead Search": {
+      "main": [
+        [
+          {
+            "node": "02 Set Search Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true
+  },
+  "versionId": "822a8b40-48c8-4274-a90c-586a3374db2c",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "e448064a2bea8c01eef5d36e71683360b25462b06748f3d196874b097ba524f5"
+  },
+  "nodeGroups": [],
+  "id": "WzAsBvLvbj3WQx6S",
+  "tags": []
+}
